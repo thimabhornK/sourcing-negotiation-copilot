@@ -146,7 +146,7 @@ formula. Real spend is noisier and results will be lower.
 | Routing rules on 42 hand-written messages | 95.2% correct (the two misses are listed in the report) |
 | Contract retrieval, right clause ranked first, 480 questions in buyer wording | 49.6% with plain TF-IDF, 88.1% after mapping buyer vocabulary to contract vocabulary |
 | Contract term extraction, 480 fields across 80 contracts | 100% |
-| Reviewer: answers with one figure deliberately altered that were caught | 94% of 100, with no false alarms on 100 correct answers |
+| Reviewer: answers with one figure deliberately altered that were caught | 95% of 100, with no false alarms on 100 correct answers |
 | Median response time per turn, without a language model | under 0.1 second |
 
 The retrieval misses are questions that share no words with the clause
@@ -194,7 +194,7 @@ harness pauses between calls and retries on rate limits and timeouts.
 **BigQuery serving layer** (`python -m copilot.cloud.bigquery parity`, written to [`reports/bigquery_parity.json`](reports/bigquery_parity.json))
 
 The curated tables were loaded into BigQuery (sandbox, `asia-southeast1`) and
-the six queries the agents call were run on both BigQuery and the local DuckDB
+the vendor scorecard and the spend queries were run on both BigQuery and the local DuckDB
 engine. Every query returned the same rows in the same order with the same
 values.
 
@@ -207,8 +207,8 @@ values.
 | Vendors with the most late deliveries | 10 | 0.7 s | 1.9 MB |
 | Spend by category | 7 | 0.9 s | 2.5 MB |
 
-Moving the serving layer to BigQuery therefore does not change any answer the
-copilot gives. With 60,000 order lines a question scans about 3 MB, far inside
+Answering spend questions from BigQuery therefore does not change the answers.
+The other tools still read local files, see [Limitations](#limitations). With 60,000 order lines a question scans about 3 MB, far inside
 the 1 TB of free queries a month.
 
 **Cleaning at scale: pandas, Spark and BigQuery SQL** (`make bench-clean`, written to [`reports/clean_benchmark.json`](reports/clean_benchmark.json) and [`reports/clean_benchmark_bigquery.json`](reports/clean_benchmark_bigquery.json))
@@ -289,7 +289,9 @@ that account and tries five reads:
 
 Only a permission refusal counts as "refused"; any other error fails the
 check. Because the limit is enforced by BigQuery and not by the prompt, an
-agent that is tricked into writing its own SQL still cannot reach the raw data.
+agent that is tricked into writing its own SQL still cannot reach the raw data
+in BigQuery. The check covers BigQuery only: in this version just the four spend
+tools query it, and the other tools read local files.
 
 ## Quickstart
 
@@ -463,7 +465,8 @@ gcloud iam service-accounts add-iam-policy-binding $SA --project $P \
 make access-setup     # raw zone, agent views, authorize the views, grant the agent
 make access-check     # act as the agent: views allowed, raw and curated tables refused
 
-# Run the copilot as the agent, on its views only
+# Run the copilot with spend questions answered as the agent, through its views.
+# Vendor profiles, rebates, quote checks and contract search still read local files.
 COPILOT_BQ_IMPERSONATE=$SA COPILOT_BQ_DATASET=sourcing_copilot_agent \
   COPILOT_BACKEND=bigquery make chat
 ```
@@ -599,6 +602,9 @@ Check your company's data policy before loading real spend data.
 - The contracts come from a small set of templates. Real contracts need a
   document parser and review of extracted terms, and retrieval scores will be
   lower on them.
+- With `COPILOT_BACKEND=bigquery`, only the four spend tools query BigQuery.
+  Vendor profiles, rebates, quote checks, playbooks and contract terms read the
+  local curated files, so the BigQuery access limits do not cover them yet.
 - The vendor simulator follows fixed rules. Use it to rehearse and to compare
   strategies, not to predict a real vendor.
 - The offline router is a list of patterns. It handles the phrasings in the

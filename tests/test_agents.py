@@ -121,6 +121,15 @@ def test_unknown_material_is_reported_not_raised(session):
     assert "Unknown material" in session.handle("Is 2 USD fair for 100 kg of MAT-9999?").text
 
 
+def test_unknown_vendor_is_reported_not_given_a_plan(session):
+    for message in ("How should I negotiate 1.80 USD for 2000 kg of MAT-0001 from V-9999?",
+                    "Are we close to a rebate with V-9999 in 2025?"):
+        reply = session.handle(message)
+        assert "Unknown vendor: V-9999" in reply.text and not reply.facts
+    text = session.handle("Is 1.80 USD fair for 2000 kg of MAT-0001 from V-9999?").text
+    assert "Verdict" in text and "V-9999 has no record" in text
+
+
 def test_practice_negotiation_runs_to_a_debrief(session):
     session.handle(QUOTE)
     assert session.handle("Let me practise against the vendor").intent == "simulate_start"

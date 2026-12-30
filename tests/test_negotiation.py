@@ -36,6 +36,28 @@ def test_email_does_not_leak_internal_numbers_or_competitor_names(overpriced):
         assert f"{alt['price_usd']:.4f}" not in email
 
 
+def test_email_has_no_empty_list_when_there_is_nothing_to_raise(overpriced):
+    pb = {**overpriced, "levers": [], "price_is_fair": True}
+    email = draft_email(pb)
+    assert "address the following" not in email and "We would like to close at" in email
+    assert "address the following:\n- " in draft_email(overpriced)
+
+
+@pytest.mark.parametrize("change_3m,in_email", [(4.0, False), (-4.0, True)])
+def test_email_leaves_out_an_index_that_is_rising_again(trained, monkeypatch, change_3m, in_email):
+    real = tools.quote_check
+
+    def quote_check(*args):
+        quote = real(*args)
+        quote["market"].update(change_12m_pct=-6.0, change_3m_pct=change_3m)
+        return quote
+
+    monkeypatch.setattr(tools, "quote_check", quote_check)
+    pb = build_playbook("MAT-0001", 2000, 1.80, "V-0001", date="2025-06-15")
+    assert any(lv["lever"] == "index_trend" for lv in pb["levers"])
+    assert ("index has moved" in draft_email(pb)) == in_email
+
+
 def test_vendor_never_goes_below_its_limit():
     for persona in sim.PERSONAS:
         vendor = sim.VendorSimulator(quote_usd=1.60, fair_price_usd=1.40, persona=persona,

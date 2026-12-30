@@ -35,7 +35,7 @@
     "answers": 100,
     "false_alarm_rate": 0.0,
     "corrupted_answers": 100,
-    "catch_rate": 0.94
+    "catch_rate": 0.95
   },
   "negotiation_simulation": {
     "note": "Simulated vendor with fixed rules that concedes more when given true evidence. This compares strategies under identical conditions. It is not a forecast of savings with real vendors.",

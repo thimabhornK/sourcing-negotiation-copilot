@@ -35,6 +35,7 @@ def build_playbook(material_id: str, qty: float, price: float, vendor_id: str,
                    rfq_id: str | None = None) -> dict:
     """Negotiation plan for one quote: opening ask, target and walk-away price, the
     arguments to use with their contract citations, and what to trade."""
+    tools.require_vendor(vendor_id)
     quote = tools.quote_check(material_id, qty, price, currency, vendor_id, date)
     quoted, sc = quote["quoted_price_usd"], quote["should_cost_usd"]
     year = int(quote["quote_date"][:4])
@@ -69,6 +70,10 @@ def build_playbook(material_id: str, qty: float, price: float, vendor_id: str,
         arg = (f"The {mk['index']} index has moved {mk['change_12m_pct']:+.1f}% in 12 months "
                f"and {mk['change_3m_pct']:+.1f}% in 3 months.")
         lever = {"lever": "index_trend", "argument": arg}
+        if mk["change_3m_pct"] > 0:  # a recent rise helps the vendor, so keep it internal
+            lever["internal_only"] = True
+            lever["argument"] += (" Expect the vendor to point to the recent rise, so this is "
+                                  "left out of the draft email.")
         if terms.get("index_linked") and abs(mk["change_12m_pct"]) > terms.get("index_band_pct", 0):
             lever["argument"] += (f" The contract allows a price adjustment when the index moves "
                                   f"more than {terms['index_band_pct']:g}%.")
@@ -159,7 +164,9 @@ def draft_email(pb: dict) -> str:
                            "lower price.",
     }
     points = "\n".join(f"- {external[lv['lever']]}" for lv in pb["levers"]
-                       if lv["lever"] in external)
+                       if lv["lever"] in external and not lv.get("internal_only"))
+    issues = (f"Before we can award this order we need to address the following:\n{points}\n\n"
+              if points else "\n")
     ask = (f"We would like to close at {pb['opening_ask_usd']:.4f} USD per {q['unit']}."
            if not pb["price_is_fair"] else
            f"The price is close to our expectations. We would like to close at "
@@ -167,6 +174,5 @@ def draft_email(pb: dict) -> str:
     return (f"Subject: {q['material_id']} quotation, {q['qty']:,.0f} {q['unit']}\n\n"
             f"Dear {pb['vendor_name']} team,\n\n"
             f"Thank you for your quotation of {q['quoted_price_usd']:.4f} USD per {q['unit']}.\n"
-            f"Before we can award this order we need to address the following:\n{points}\n\n"
-            f"{ask} Please send your revised offer by the end of this week.\n\nBest regards,\n"
-            f"Procurement")
+            f"{issues}{ask} Please send your revised offer by the end of this week.\n\n"
+            f"Best regards,\nProcurement")

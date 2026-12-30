@@ -41,7 +41,51 @@ def test_reviewer_accepts_numbers_from_facts_and_rejects_others():
 
 
 def test_reviewer_ignores_identifiers_and_dates():
-    assert review("See CT-0042 clause 5 for MAT-0007 on 2025-06-15.", {})["ok"]
+    assert review("See the quote for MAT-0007 on 2025-06-15.", {})["ok"]
+
+
+def test_reviewer_checks_signs_payment_days_and_citations():
+    facts = {"change_3m_pct": -8.2, "text": "net 30 days", "citation": "CT-0002 clause 4"}
+    for good in ("Down 8.2%", "Moved -8.2%", "Moved \u22128.2%", "Terms are net 30",
+                 "CT-0002 clause 4", "CT-0002, clause 4", "See clause 4 of CT-0002"):
+        assert review(good, facts)["ok"], good
+    for bad in ("Moved +8.2%", "Terms are net 90", "CT-0002 clause 9", "CT-0099 clause 4"):
+        assert not review(bad, facts)["ok"], bad
+
+
+@pytest.mark.parametrize("text,price", [
+    ("Is 1400 USD per ton fair for 5 tons of MAT-0001?", 1.4),
+    ("Is $1,400/tonne fair for 5 tonnes of MAT-0001?", 1.4),
+    ("Is 1.4 USD per kg fair for 5000 kg of MAT-0001?", 1.4),
+    ("Is 1.4 USD fair for 5 tons of MAT-0001?", 1.4),
+])
+def test_price_per_ton_is_converted_like_the_quantity(trained, text, price):
+    p = extract_params(text)
+    assert p["price"] == pytest.approx(price) and p["qty"] == 5000
+
+
+def test_weight_price_is_refused_for_a_material_bought_by_the_piece(session, world):
+    m = world["materials"]
+    piece = m[m["base_uom"] == "pcs"].iloc[0]["material_id"]
+    assert "priced per pcs" in session.handle(f"Is 1400 USD per ton fair for 500 pcs of {piece}?"
+                                              ).text
+
+
+def test_question_about_another_vendor_does_not_move_the_quote(session):
+    session.handle(QUOTE)
+    session.handle("What are the payment terms with V-0009?")
+    pb = session.handle("Build a negotiation playbook for that quote").facts[0]
+    assert pb["vendor_id"] == "V-0001" and pb["quote"]["quoted_price_usd"] == 1.80
+
+
+def test_each_bidder_in_an_event_keeps_its_own_price(session, world):
+    event = world["quotes"][world["quotes"]["rfq_id"] == "RFQ-00001"]
+    for q in event.itertuples():
+        pb = session.handle(f"Negotiate RFQ-00001 with {q.vendor_id}").facts[0]
+        assert pb["vendor_id"] == q.vendor_id
+        assert pb["quote"]["quoted_price_usd"] == pytest.approx(q.quoted_price_usd)
+    outsider = next(v for v in world["vendors"]["vendor_id"] if v not in set(event["vendor_id"]))
+    assert "did not quote" in session.handle(f"Negotiate RFQ-00001 with {outsider}").text
 
 
 def test_every_mode_answers_and_passes_review(session):
@@ -85,6 +129,15 @@ def test_practice_negotiation_runs_to_a_debrief(session):
     end = session.handle("stop")
     assert end.intent == "simulate_end" and "Debrief" in end.text
     assert session.handle("hello").intent == "help"
+
+
+def test_practice_offers_are_not_mistaken_for_commands_or_quotes(session):
+    session.handle(QUOTE)
+    session.handle("Let me practise against the vendor")
+    reply = session.handle("We can offer 1.20 if you deliver by the end of June")
+    assert reply.intent == "simulate_turn"
+    assert session.quote["price"] == 1.80
+    assert session.handle("Please end the practice.").intent == "simulate_end"
 
 
 class MakesUpANumber(OfflineLLM):

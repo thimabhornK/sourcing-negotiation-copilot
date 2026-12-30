@@ -25,7 +25,16 @@ from copilot.negotiation import simulator as sim
 from copilot.negotiation.playbook import build_playbook, draft_email
 
 MAX_REVIEW_ATTEMPTS = 2
-QUOTE_KEYS = ("material_id", "qty", "price", "currency", "vendor_id", "date", "rfq_id")
+QUOTE_KEYS = ("material_id", "qty", "price", "currency", "price_per", "vendor_id", "date",
+              "rfq_id")
+# Only these intents may change the remembered quote. A question about another vendor in
+# between must not move the quote to that vendor.
+QUOTE_INTENTS = {"check_quote", "rfq_compare", "negotiate", "simulate_start", "simulate_auto"}
+# "stop", "end the practice", "please quit": the whole message has to be a request to stop, so
+# that "deliver by the end of June" stays part of the negotiation.
+STOP = re.compile(r"\W*(?:please\s+|i\s+|let'?s\s+|can we\s+)?(?:stop|quit|exit|end)"
+                  r"(?:\s+(?:the|this|here|now|it|please|practi[cs]e|practi[cs]ing|session"
+                  r"|simulation|negotiation|rehearsal))*\W*", re.I)
 QUOTE_EXAMPLE = "Is 1.62 USD fair for 5000 kg of MAT-0001 from V-0002?"
 
 
@@ -60,12 +69,11 @@ class Session:
         with t.span("supervisor", "route") as span:
             params = extract_params(message)
             if self.sim and not self.sim.closed:
-                intent = ("simulate_end" if re.search(r"\b(stop|quit|exit|end)\b", message, re.I)
-                          else "simulate_turn")
+                intent = "simulate_end" if STOP.fullmatch(message) else "simulate_turn"
             else:
                 intent = self.llm.route(message, params, span)
             span.update(intent=intent, params=params)
-        self._remember(params)
+        self._remember(params, intent)
 
         facts: list = []
         try:
@@ -77,12 +85,22 @@ class Session:
         return Reply(text=text, intent=intent, mode=MODES.get(intent, "Ask"), facts=facts,
                      trace=list(t.spans), review=verdict, usage=t.summary(), draft=draft)
 
-    def _remember(self, params: dict) -> None:
+    def _remember(self, params: dict, intent: str) -> None:
         if params.get("vendor_id"):
             self.vendor_id = params["vendor_id"]
+        if intent in ("simulate_turn", "simulate_end"):  # an offer is not a new quote
+            return
+        if intent not in QUOTE_INTENTS and not {"material_id", "price"} <= params.keys():
+            return
         for key in ("material_id", "rfq_id"):  # a new material or event starts a new quote
             if params.get(key) and params[key] != self.quote.get(key):
                 self.quote = {}
+        if "price" in params:  # a price typed by the buyer replaces one read from an RFQ
+            self.quote.pop("price_per", None)
+            self.quote.pop("price_from_rfq", None)
+        elif (self.quote.get("price_from_rfq") and params.get("vendor_id")
+              and params["vendor_id"] != self.quote.get("vendor_id")):
+            self.quote.pop("price")  # another bidder in the same event has its own price
         self.quote.update({k: params[k] for k in QUOTE_KEYS if k in params})
 
     def _write_and_review(self, question: str, draft: str, facts: list, intent: str
@@ -157,6 +175,11 @@ class Session:
         merged = {**q, "vendor_id": q.get("vendor_id") or self.vendor_id}
         if not all(merged.get(k) for k in required):
             return None
+        if merged.get("price_per"):
+            unit = tools.material_unit(merged["material_id"])
+            if unit != "kg":
+                raise ValueError(f"{merged['material_id']} is priced per {unit}, "
+                                 f"not per {merged['price_per']}")
         return {"material_id": merged["material_id"], "qty": merged["qty"],
                 "price": merged["price"], "currency": merged.get("currency", "USD"),
                 "vendor_id": merged["vendor_id"], "date": merged.get("date")}
@@ -183,12 +206,18 @@ class Session:
         if self.quote.get("rfq_id") and not self.quote.get("price"):
             event = tools.rfq_summary(self.quote["rfq_id"])
             if event.get("found"):
+                bidders = {q["vendor"]["vendor_id"] for q in event["quotes"]}
+                asked = self.quote.get("vendor_id")
+                if asked and asked not in bidders:
+                    del self.quote["vendor_id"]
+                    raise ValueError(f"{asked} did not quote in {self.quote['rfq_id']}")
                 picks = [q for q in event["quotes"]
                          if q["vendor"]["vendor_id"] == self.vendor_id] or event["quotes"][:1]
                 best = picks[0]
                 self.quote.update(material_id=best["material_id"], qty=best["qty"],
                                   price=best["quoted_price_usd"], currency="USD",
-                                  vendor_id=best["vendor"]["vendor_id"], date=best["quote_date"])
+                                  vendor_id=best["vendor"]["vendor_id"], date=best["quote_date"],
+                                  price_from_rfq=True)
         args = self._quote_args(need_vendor=True)
         if not args:
             return None
@@ -234,7 +263,7 @@ class Session:
 
     def _simulate_turn(self, message, p, facts):
         pb = self.playbook
-        offer, evidence = sim.parse_buyer_message(message)
+        offer, evidence = sim.parse_buyer_message(message, self.sim.price)
         with self.tracer.span("vendor_simulator", "respond", offer=offer,
                               evidence=sorted(evidence)):
             turn = self.sim.respond(offer, evidence, pb["quote"]["should_cost_usd"]["p50"])

@@ -58,6 +58,17 @@ RULES = [
 ]
 
 
+# The unit right after a price: "1,400 USD per ton", "55 THB/kg". Maps to kilograms.
+PRICE_UNIT = re.compile(r"\s*(?:usd|us\$|\$|thb|baht|฿|eur|euro|€)?\s*(?:/|\b(?:per|an?)\b)\s*"
+                        r"(?:metric\s+)?(tonnes?|tons?|mt|t|kgs?|kilograms?|g|grams?)\b", re.I)
+
+
+def _kg_per(unit: str) -> float:
+    unit = unit.lower()
+    return 1000.0 if unit.startswith("t") or unit == "mt" else (
+        0.001 if unit.startswith("g") else 1.0)
+
+
 @lru_cache(maxsize=4)
 def _vendor_names(path: str) -> list[tuple[str, str]]:
     v = pd.read_parquet(path, columns=["vendor_id", "vendor_name"])
@@ -71,7 +82,8 @@ def _categories(path: str) -> list[str]:
 
 
 def extract_params(message: str) -> dict:
-    """Identifiers, quantity, price, currency, date and year mentioned in a message."""
+    """Identifiers, quantity, price, currency, date and year mentioned in a message.
+    Quantities and prices given by weight are converted to kilograms."""
     out: dict = {}
     text = message
     if m := re.search(r"\bMAT-\d{4}\b", text, re.I):
@@ -102,11 +114,12 @@ def extract_params(message: str) -> dict:
             break
 
     num = r"(\d[\d,]*(?:\.\d+)?)"
-    if m := (re.search(num + r"\s*(kg|kgs|pcs|pieces|units|tons?|mt|ea)\b", text, re.I)
+    if m := (re.search(num + r"\s*(kg|kgs|pcs|pieces|units|tonnes?|tons?|mt|ea)\b", text, re.I)
              or re.search(r"\b(?:qty|quantity|volume)\s*(?:of|is|:)?\s*" + num + r"()", text,
                           re.I)):
         qty = float(m.group(1).replace(",", ""))
-        out["qty"] = qty * (1000 if m.group(2).lower() in ("ton", "tons", "mt") else 1)
+        out["qty"] = qty * (1000 if m.group(2).lower() in (
+            "ton", "tons", "tonne", "tonnes", "mt") else 1)
         text = text.replace(m.group(0), " ", 1)
     cur = r"(usd|us\$|\$|thb|baht|฿|eur|euro|€)"
     if m := (re.search(cur + r"\s*" + num, text, re.I)
@@ -118,6 +131,9 @@ def extract_params(message: str) -> dict:
         symbol = next((g.lower() for g in groups if not g[0].isdigit()), "")
         out["currency"] = ("THB" if symbol in ("thb", "baht", "฿") else
                            "EUR" if symbol in ("eur", "euro", "€") else "USD")
+        if unit := PRICE_UNIT.match(text, m.end()):
+            out["price"] /= _kg_per(unit.group(1))
+            out["price_per"] = unit.group(1).lower()
     return out
 
 

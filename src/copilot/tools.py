@@ -34,7 +34,10 @@ def _query(sql: str, params: dict | None = None) -> pd.DataFrame:
 
 def _spend(name: str, sql: str, params: dict) -> pd.DataFrame:
     """Run a spend query locally on DuckDB, or on BigQuery when COPILOT_BACKEND=bigquery.
-    The BigQuery text of each query is in sql/bigquery/<name>.sql."""
+    The BigQuery text of each query is in sql/bigquery/<name>.sql.
+
+    Only the four spend tools use this. Vendor profiles, rebates, quote checks and contract
+    search always read the local curated and serving files, whatever the backend."""
     if os.environ.get("COPILOT_BACKEND", "local") == "bigquery":
         from copilot.cloud import bigquery
 
@@ -127,6 +130,12 @@ def vendor_profile(vendor_id: str) -> dict:
             "rank": int(rank["r"][0]), "of": int(total["n"][0])}
 
 
+def require_vendor(vendor_id: str) -> None:
+    """Raise ValueError when the vendor is not in the vendor master."""
+    if _query("SELECT 1 FROM vendors WHERE vendor_id = $v", {"v": vendor_id}).empty:
+        raise ValueError(f"Unknown vendor: {vendor_id}")
+
+
 @lru_cache(maxsize=512)
 def _terms(vendor_id: str, index: ContractIndex) -> dict:
     return extract_terms(vendor_id, index)
@@ -156,6 +165,7 @@ def _search_index():
 def rebate_status(vendor_id: str, year: int, as_of: str | None = None) -> dict:
     """Has annual spend with this vendor reached a rebate tier, and how far is the next one?
     With as_of (YYYY-MM-DD), only purchases before that date count."""
+    require_vendor(vendor_id)
     terms = contract_terms(vendor_id)
     spend = float(_query("SELECT COALESCE(SUM(qty * unit_price_usd), 0) AS s FROM po "
                          "WHERE vendor_id = $v AND YEAR(po_date) = $y "

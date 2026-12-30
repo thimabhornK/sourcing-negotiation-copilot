@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import time
 from functools import lru_cache
 
@@ -135,6 +136,16 @@ def load() -> dict:
     return loaded
 
 
+# One unit in the last digit each kind of column is rounded to. Anything else (counts) must
+# match exactly.
+LAST_DIGIT = [(re.compile(r"_(rate|ratio)$"), 0.001), (re.compile(r"score|pct"), 0.1),
+              (re.compile(r"_usd$"), 1.0)]
+
+
+def tolerance(column: str) -> float:
+    return next((unit * 1.01 for pattern, unit in LAST_DIGIT if pattern.search(column)), 0.0)
+
+
 def compare(local: pd.DataFrame, cloud: pd.DataFrame) -> dict:
     """Same rows in the same order, with numbers equal to within rounding?"""
     out = {"rows_local": len(local), "rows_bigquery": len(cloud)}
@@ -145,17 +156,23 @@ def compare(local: pd.DataFrame, cloud: pd.DataFrame) -> dict:
     same_keys = all((local[c].astype(str).to_numpy() == cloud[c].astype(str).to_numpy()).all()
                     for c in text)
     worst_abs = worst_rel = 0.0
+    differing = []
     for c in numeric:
         a, b = local[c].astype(float), cloud[c].astype(float)
         gap = (a - b).abs()
         worst_abs = max(worst_abs, float(gap.max()))
+        rel = gap / a.abs().clip(lower=1.0)
+        worst_rel = max(worst_rel, float(rel.max()))
         # one unit in the last rounded digit, or one part in a million on large sums
-        worst_rel = max(worst_rel, float((gap / a.abs().clip(lower=1.0)).max()))
-    close = worst_abs <= 0.11 or worst_rel <= 1e-6
+        unit = tolerance(c)
+        close = (gap <= unit) | ((rel <= 1e-6) & (unit > 0)) | (a.isna() & b.isna())
+        if not close.all():
+            differing.append(c)
     return {**out, "same_keys_and_order": bool(same_keys),
             "max_abs_difference": round(worst_abs, 6),
             "max_relative_difference": round(worst_rel, 9),
-            "match": bool(same_keys and close)}
+            **({"columns_that_differ": differing} if differing else {}),
+            "match": bool(same_keys and not differing)}
 
 
 def parity_cases() -> list[tuple[str, dict, object]]:

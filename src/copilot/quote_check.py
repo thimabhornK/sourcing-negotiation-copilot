@@ -100,6 +100,8 @@ def check_quote(material_id: str, qty: float, price: float, currency: str = "USD
                 "rank": int(scores["total_score"].rank(ascending=False)[vendor_id]),
                 "of": len(scores),
             }
+        else:
+            result["vendor_without_record"] = vendor_id
     return result
 
 
@@ -121,6 +123,9 @@ def render(r: dict) -> str:
         lines.append(f"  Vendor              {v['vendor_name']}: score {v['total_score']:.1f}"
                      f" (rank {v['rank']} of {v['of']}), on time {100 * v['on_time_rate']:.0f}%,"
                      f" usually priced {100 * (v['price_ratio'] - 1):+.1f}% vs should-cost")
+    elif r.get("vendor_without_record"):
+        lines.append(f"  Vendor              {r['vendor_without_record']} has no record in our"
+                     f" data, check the vendor number")
     if r["recent_purchases"]:
         lines.append("  Recent purchases of this material:")
         lines += [f"    {p['date']}  {p['vendor_id']}  {p['qty']:>10,.0f}  "

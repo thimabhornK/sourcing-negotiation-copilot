@@ -40,6 +40,17 @@ def test_compare_accepts_rounding_noise_and_rejects_real_differences():
     assert not bq.compare(local, local.head(1))["match"]
 
 
+@pytest.mark.parametrize("column,value,noise,real", [
+    ("on_time_rate", 0.90, 0.901, 0.80), ("late_pct", 12.0, 12.1, 12.3),
+    ("spend_usd", 500.0, 501.0, 503.0), ("po_lines", 40, 40, 41)])
+def test_compare_judges_each_column_by_its_own_rounding(column, value, noise, real):
+    local = pd.DataFrame({"vendor_id": ["V-1"], column: [value], "big_usd": [9e8]})
+    assert bq.compare(local, local.assign(**{column: noise}))["match"]
+    result = bq.compare(local, local.assign(**{column: real}))
+    assert not result["match"] and result["columns_that_differ"] == [column]
+    assert not bq.compare(local, local.assign(**{column: float("nan")}))["match"]
+
+
 def test_every_bigquery_query_has_a_local_counterpart(trained):
     names = {name for name, _, _ in bq.parity_cases()}
     assert names == set(QUERIES)

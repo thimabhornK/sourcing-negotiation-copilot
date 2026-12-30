@@ -1,5 +1,7 @@
+import pandas as pd
 import pytest
 
+from copilot import config, tools
 from copilot.negotiation import simulator as sim
 from copilot.negotiation.playbook import build_playbook, draft_email
 from copilot.quote_check import check_quote
@@ -70,6 +72,30 @@ def test_parse_buyer_message():
         "We can offer 1.35. Our cost model and a competing quote both point lower.")
     assert offer == 1.35
     assert {"should_cost", "competing_offer"} <= evidence
+
+
+@pytest.mark.parametrize("text,offer", [
+    ("Can you do 5% off?", 1.52),
+    ("We need a 10% discount", 1.44),
+    ("Please reduce the price by 5 percent", 1.52),
+    ("The index is 8% lower", None),
+    ("We can pay 30 days earlier", None),
+    ("We can do 1.45, and pay within 10 days", 1.45),
+    ("We can offer 1,450.50", 1450.50),
+])
+def test_percentages_and_days_are_not_read_as_a_price(text, offer):
+    got, _ = sim.parse_buyer_message(text, current_price=1.60)
+    assert got == (pytest.approx(offer) if offer else None)
+
+
+def test_playbook_counts_only_purchases_before_the_quote(trained):
+    po = pd.read_parquet(config.SERVING / "po_scored.parquet")
+    po = po[(po["vendor_id"] == "V-0001") & (po["po_date"] >= "2025-01-01")
+            & (po["po_date"] < "2025-06-15")]
+    pb = build_playbook("MAT-0001", 2000, 1.80, "V-0001", date="2025-06-15")
+    spend = (po["qty"] * po["unit_price_usd"]).sum()
+    assert pb["rebate"]["spend_usd"] == pytest.approx(spend, abs=1)
+    assert spend < tools.rebate_status("V-0001", 2025)["spend_usd"]
 
 
 def test_playbook_strategy_beats_asking_for_five_percent(overpriced):

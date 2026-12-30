@@ -153,17 +153,19 @@ def _search_index():
     return load_semantic_index(mode)
 
 
-def rebate_status(vendor_id: str, year: int) -> dict:
-    """Has annual spend with this vendor reached a rebate tier, and how far is the next one?"""
+def rebate_status(vendor_id: str, year: int, as_of: str | None = None) -> dict:
+    """Has annual spend with this vendor reached a rebate tier, and how far is the next one?
+    With as_of (YYYY-MM-DD), only purchases before that date count."""
     terms = contract_terms(vendor_id)
     spend = float(_query("SELECT COALESCE(SUM(qty * unit_price_usd), 0) AS s FROM po "
-                         "WHERE vendor_id = $v AND YEAR(po_date) = $y",
-                         {"v": vendor_id, "y": year})["s"][0])
+                         "WHERE vendor_id = $v AND YEAR(po_date) = $y "
+                         "AND ($d IS NULL OR po_date < CAST($d AS DATE))",
+                         {"v": vendor_id, "y": year, "d": as_of})["s"][0])
     tiers = terms.get("rebate_tiers", [])
     reached = [t for t in tiers if spend >= t["threshold_usd"]]
     ahead = [t for t in tiers if spend < t["threshold_usd"]]
     out = {"tool": "rebate_status", "vendor_id": vendor_id, "year": year,
-           "spend_usd": round(spend, 0), "has_rebate": bool(tiers),
+           "as_of": as_of, "spend_usd": round(spend, 0), "has_rebate": bool(tiers),
            "citation": terms.get("citations", {}).get("rebate")}
     if reached:
         best = reached[-1]
@@ -185,6 +187,14 @@ def quote_check(material_id: str, qty: float, price: float, currency: str = "USD
     quantity and date (YYYY-MM-DD). Returns the verdict, market trend and vendor record."""
     return {"tool": "quote_check", **check_quote(material_id, qty, price, currency, vendor_id,
                                                  date)}
+
+
+def material_unit(material_id: str) -> str:
+    """The unit a material is bought and priced in: kg or pcs."""
+    rows = _query("SELECT base_uom FROM materials WHERE material_id = $m", {"m": material_id})
+    if rows.empty:
+        raise ValueError(f"Unknown material: {material_id}")
+    return str(rows["base_uom"][0])
 
 
 def rfq_summary(rfq_id: str) -> dict:

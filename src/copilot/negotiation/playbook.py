@@ -39,7 +39,7 @@ def build_playbook(material_id: str, qty: float, price: float, vendor_id: str,
     quoted, sc = quote["quoted_price_usd"], quote["should_cost_usd"]
     year = int(quote["quote_date"][:4])
     terms = tools.contract_terms(vendor_id)
-    rebate = tools.rebate_status(vendor_id, year)
+    rebate = tools.rebate_status(vendor_id, year, as_of=quote["quote_date"] if date else None)
     alternatives = _alternatives(quote, vendor_id, rfq_id)
     batna = min(alternatives, key=lambda a: a["price_usd"]) if alternatives else None
     cites = terms.get("citations", {})

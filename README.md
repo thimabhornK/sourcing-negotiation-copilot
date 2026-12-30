@@ -146,7 +146,7 @@ formula. Real spend is noisier and results will be lower.
 | Routing rules on 42 hand-written messages | 95.2% correct (the two misses are listed in the report) |
 | Contract retrieval, right clause ranked first, 480 questions in buyer wording | 49.6% with plain TF-IDF, 88.1% after mapping buyer vocabulary to contract vocabulary |
 | Contract term extraction, 480 fields across 80 contracts | 100% |
-| Reviewer: answers with one figure deliberately altered that were caught | 93% of 100, with no false alarms on 100 correct answers |
+| Reviewer: answers with one figure deliberately altered that were caught | 94% of 100, with no false alarms on 100 correct answers |
 | Median response time per turn, without a language model | under 0.1 second |
 
 The retrieval misses are questions that share no words with the clause

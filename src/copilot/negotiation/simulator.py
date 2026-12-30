@@ -31,6 +31,17 @@ EVIDENCE_WORDS = {
     "early_payment": r"early pay|pay (earlier|faster|within)|payment in",
 }
 MAX_ROUNDS = 5
+# "5% off", "a 5% discount", "can you do 5%", "reduce it by 5%". Percentages in an argument
+# ("the index is 8% lower") are not offers.
+PERCENT_OFF = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(?:%|percent)\s*(?:off\b|discount)"
+    r"|\b(?:do|reduce|cut|lower|discount)\b(?:\s+(?:it|this|that|the price|your price))?"
+    r"\s*(?:by|of)?\s*(\d+(?:\.\d+)?)\s*(?:%|percent)", re.I)
+# A number followed by a percent sign or by a unit of time or quantity is not a price.
+OFFER = re.compile(
+    r"\b(?:offer|pay|at|accept|do|propose)\s*(?:you\s*)?(?:usd|us\$|\$)?\s*"
+    r"(\d[\d,]*(?:\.\d+)?)(?![\d.,]*\s*(?:%|(?:percent|days?|weeks?|months?|orders?|kgs?|tons?"
+    r"|tonnes?|pcs|pieces|units)\b))", re.I)
 
 
 def persona_for(vendor_id: str) -> str:
@@ -39,15 +50,17 @@ def persona_for(vendor_id: str) -> str:
     return list(PERSONAS)[digest % len(PERSONAS)]
 
 
-def parse_buyer_message(text: str) -> tuple[float | None, set[str]]:
-    """Pull the offered price and the kinds of evidence out of a typed message."""
+def parse_buyer_message(text: str, current_price: float | None = None
+                        ) -> tuple[float | None, set[str]]:
+    """Pull the offered price and the kinds of evidence out of a typed message. A request
+    for a percentage off is taken from current_price, the vendor's latest price."""
     evidence = {name for name, pattern in EVIDENCE_WORDS.items()
                 if re.search(pattern, text, re.IGNORECASE)}
     offer = None
-    m = re.search(r"(?:offer|pay|at|close at|accept|do|propose)\s*(?:you\s*)?(?:usd|us\$|\$)?\s*"
-                  r"(\d+(?:\.\d+)?)", text, re.IGNORECASE)
-    if m:
-        offer = float(m.group(1))
+    if m := OFFER.search(text):
+        offer = float(m.group(1).replace(",", ""))
+    elif current_price and (m := PERCENT_OFF.search(text)):
+        offer = current_price * (1 - float(m.group(1) or m.group(2)) / 100)
     return offer, evidence
 
 
